@@ -1,0 +1,8 @@
+pymongo
+pandas
+python-dotenv
+google-cloud-bigquery
+pyarrow
+pandas-gbq
+db-dtypes
+google-resumable-media
