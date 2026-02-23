@@ -1,14 +1,20 @@
 CREATE OR REPLACE TABLE `commercepulse-edu-1.commercepulse_dw.fact_order_daily` AS
 WITH
--- Helper: convert event_time (string) to DATE safely
+-- Parse event_time safely into a TIMESTAMP
+-- Supports:
+--  - unix seconds (digits only)
+--  - ISO timestamps
+--  - "YYYY/MM/DD HH:MM:SS" (slash format)
 payments AS (
   SELECT
     DATE(
-      IF(
-        REGEXP_CONTAINS(CAST(event_time AS STRING), r'^[0-9]+$'),
-        TIMESTAMP_SECONDS(CAST(event_time AS INT64)),
-        TIMESTAMP(CAST(event_time AS STRING))
-      )
+      CASE
+        WHEN REGEXP_CONTAINS(CAST(event_time AS STRING), r'^[0-9]+$')
+          THEN TIMESTAMP_SECONDS(CAST(event_time AS INT64))
+        WHEN REGEXP_CONTAINS(CAST(event_time AS STRING), r'^\d{4}/\d{2}/\d{2} ')
+          THEN PARSE_TIMESTAMP('%Y/%m/%d %H:%M:%S', CAST(event_time AS STRING))
+        ELSE TIMESTAMP(CAST(event_time AS STRING))
+      END
     ) AS date_key,
     COUNT(*) AS payment_attempts,
     SUM(
@@ -32,11 +38,13 @@ payments AS (
 refunds AS (
   SELECT
     DATE(
-      IF(
-        REGEXP_CONTAINS(CAST(event_time AS STRING), r'^[0-9]+$'),
-        TIMESTAMP_SECONDS(CAST(event_time AS INT64)),
-        TIMESTAMP(CAST(event_time AS STRING))
-      )
+      CASE
+        WHEN REGEXP_CONTAINS(CAST(event_time AS STRING), r'^[0-9]+$')
+          THEN TIMESTAMP_SECONDS(CAST(event_time AS INT64))
+        WHEN REGEXP_CONTAINS(CAST(event_time AS STRING), r'^\d{4}/\d{2}/\d{2} ')
+          THEN PARSE_TIMESTAMP('%Y/%m/%d %H:%M:%S', CAST(event_time AS STRING))
+        ELSE TIMESTAMP(CAST(event_time AS STRING))
+      END
     ) AS date_key,
     COUNT(*) AS refund_events,
     SUM(COALESCE(refund_amount, 0)) AS refunded_amount
@@ -46,14 +54,15 @@ refunds AS (
 ),
 
 late_refunds AS (
-  -- late = refund date is > payment date + 1 day for the same order_id
   SELECT
     DATE(
-      IF(
-        REGEXP_CONTAINS(CAST(r.event_time AS STRING), r'^[0-9]+$'),
-        TIMESTAMP_SECONDS(CAST(r.event_time AS INT64)),
-        TIMESTAMP(CAST(r.event_time AS STRING))
-      )
+      CASE
+        WHEN REGEXP_CONTAINS(CAST(r.event_time AS STRING), r'^[0-9]+$')
+          THEN TIMESTAMP_SECONDS(CAST(r.event_time AS INT64))
+        WHEN REGEXP_CONTAINS(CAST(r.event_time AS STRING), r'^\d{4}/\d{2}/\d{2} ')
+          THEN PARSE_TIMESTAMP('%Y/%m/%d %H:%M:%S', CAST(r.event_time AS STRING))
+        ELSE TIMESTAMP(CAST(r.event_time AS STRING))
+      END
     ) AS date_key,
     COUNT(*) AS late_refund_events
   FROM `commercepulse-edu-1.commercepulse_dw.fact_refunds` r
@@ -62,18 +71,22 @@ late_refunds AS (
   WHERE r.event_time IS NOT NULL
     AND p.event_time IS NOT NULL
     AND DATE(
-      IF(
-        REGEXP_CONTAINS(CAST(r.event_time AS STRING), r'^[0-9]+$'),
-        TIMESTAMP_SECONDS(CAST(r.event_time AS INT64)),
-        TIMESTAMP(CAST(r.event_time AS STRING))
-      )
+      CASE
+        WHEN REGEXP_CONTAINS(CAST(r.event_time AS STRING), r'^[0-9]+$')
+          THEN TIMESTAMP_SECONDS(CAST(r.event_time AS INT64))
+        WHEN REGEXP_CONTAINS(CAST(r.event_time AS STRING), r'^\d{4}/\d{2}/\d{2} ')
+          THEN PARSE_TIMESTAMP('%Y/%m/%d %H:%M:%S', CAST(r.event_time AS STRING))
+        ELSE TIMESTAMP(CAST(r.event_time AS STRING))
+      END
     ) >
     DATE(
-      IF(
-        REGEXP_CONTAINS(CAST(p.event_time AS STRING), r'^[0-9]+$'),
-        TIMESTAMP_SECONDS(CAST(p.event_time AS INT64)),
-        TIMESTAMP(CAST(p.event_time AS STRING))
-      )
+      CASE
+        WHEN REGEXP_CONTAINS(CAST(p.event_time AS STRING), r'^[0-9]+$')
+          THEN TIMESTAMP_SECONDS(CAST(p.event_time AS INT64))
+        WHEN REGEXP_CONTAINS(CAST(p.event_time AS STRING), r'^\d{4}/\d{2}/\d{2} ')
+          THEN PARSE_TIMESTAMP('%Y/%m/%d %H:%M:%S', CAST(p.event_time AS STRING))
+        ELSE TIMESTAMP(CAST(p.event_time AS STRING))
+      END
     ) + 1
   GROUP BY date_key
 )
@@ -95,12 +108,9 @@ SELECT
   SAFE_DIVIDE(COALESCE(l.late_refund_events, 0), NULLIF(COALESCE(r.refund_events, 0), 0)) AS late_refund_pct
 
 FROM `commercepulse-edu-1.commercepulse_dw.dim_date` d
-LEFT JOIN payments p
-  ON d.date_key = p.date_key
-LEFT JOIN refunds r
-  ON d.date_key = r.date_key
-LEFT JOIN late_refunds l
-  ON d.date_key = l.date_key
+LEFT JOIN payments p ON d.date_key = p.date_key
+LEFT JOIN refunds r ON d.date_key = r.date_key
+LEFT JOIN late_refunds l ON d.date_key = l.date_key
 
 WHERE d.date_key BETWEEN '2023-01-01' AND '2023-12-31'
 ORDER BY d.date_key;
