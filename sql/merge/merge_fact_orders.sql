@@ -3,7 +3,7 @@ USING `commercepulse-edu-1.commercepulse_dw.stg_fact_orders` S
 ON T.order_id = S.order_id
 
 WHEN MATCHED AND (
-  T.last_ingested_at IS NULL OR S.last_ingested_at > T.last_ingested_at
+  T.last_ingested_at IS NULL OR S.last_ingested_at >= T.last_ingested_at
 ) THEN
   UPDATE SET
     vendor = S.vendor,

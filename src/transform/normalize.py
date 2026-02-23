@@ -218,6 +218,11 @@ def normalize_order_event(event: Dict[str, Any]) -> Dict[str, Any]:
     if not order_status:
         order_status = "created"
 
+    # Guard against vendors putting location into "status"
+    bad_status_values = {"lagos", "abuja", "kano", "kaduna", "ph"}
+    if isinstance(order_status, str) and order_status.strip().lower() in bad_status_values:
+        order_status = None
+
 
     # Totals variations
     order_total = (
