@@ -35,4 +35,5 @@ SELECT
   AVG(TIMESTAMP_DIFF(pay_time, order_time, HOUR)) AS avg_hours_order_to_payment
 FROM order_first o
 JOIN payment_first p USING(order_id)
-WHERE pay_time >= order_time;
+WHERE pay_time >= order_time
+  AND order_time >= TIMESTAMP('2023-01-01');
