@@ -1,6 +1,9 @@
 import os
 from datetime import datetime, timezone
 from typing import List, Dict, Any
+import subprocess
+from pathlib import Path
+
 
 import pandas as pd
 from dotenv import load_dotenv
@@ -36,25 +39,33 @@ def extract_payment_events() -> List[Dict[str, Any]]:
     return list(cursor)
 
 
-def load_dataframe_to_bq(df: pd.DataFrame, table_id: str) -> None:
-    client = bigquery.Client(project=GCP_PROJECT_ID)
+def load_dataframe_to_bq_via_cli(df: pd.DataFrame, table_id: str) -> None:
+    """
+    More reliable than load_table_from_dataframe on some networks.
+    Writes CSV then loads with bq CLI.
+    """
+    tmp_dir = Path("data") / "_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = tmp_dir / "stg_fact_payments.csv"
 
-    job_config = bigquery.LoadJobConfig(
-        write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE
-    )
+    # Write CSV
+    df.to_csv(csv_path, index=False)
 
-    # Retry a few times because BigQuery uploads can occasionally return 503
-    last_err = None
-    for attempt in range(1, 6):  # 5 attempts
-        try:
-            job = client.load_table_from_dataframe(df, table_id, job_config=job_config)
-            job.result()
-            return
-        except Exception as e:
-            last_err = e
-            print(f"[WARN] Load attempt {attempt}/5 failed: {e}")
+    # bq load (truncate staging table each run)
+    cmd = [
+        r"C:\Users\winma\AppData\Local\Google\Cloud SDK\google-cloud-sdk\bin\bq.cmd",
+        "load",
+        "--replace",
+        "--source_format=CSV",
+        "--skip_leading_rows=1",
+        table_id,
+        str(csv_path),
+        # Schema definition in the same order as CSV columns
+        "event_id:STRING,event_type:STRING,order_id:STRING,vendor:STRING,payment_status:STRING,amount:NUMERIC,currency:STRING,event_time:STRING,ingested_at:TIMESTAMP",
+    ]
 
-    raise last_err
+    print("Running:", " ".join(cmd))
+    subprocess.run(cmd, check=True)
 
 
 def run_merge(sql_path: str) -> None:
@@ -75,8 +86,8 @@ def main():
     # Ensure ingested_at is timestamp type
     df["ingested_at"] = pd.to_datetime(df["ingested_at"], errors="coerce")
 
-    stg_table = f"{GCP_PROJECT_ID}.{BQ_DATASET}.stg_fact_payments"
-    load_dataframe_to_bq(df, stg_table)
+    stg_table = f"{GCP_PROJECT_ID}:{BQ_DATASET}.stg_fact_payments"
+    load_dataframe_to_bq_via_cli(df, stg_table)
     print(f"Loaded staging table: {stg_table} with {len(df)} rows")
 
     run_merge("sql/merge/merge_fact_payments.sql")
